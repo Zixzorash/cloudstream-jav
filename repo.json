@@ -1,6 +1,6 @@
 {
   "name": "JAV-TH Private Repository",
-  "description": "Private VOD Addon powered by IDOL_CHAMP",
+  "description": "Private VOD Addon powered by Cloudflare Workers",
   "manifestVersion": 1,
   "pluginLists": [
     "https://raw.githubusercontent.com/Zixzorash/cloudstream-jav/builds/plugins.json"
