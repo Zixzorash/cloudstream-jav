@@ -1,0 +1,8 @@
+{
+  "name": "JAV-TH Private Repository",
+  "description": "Private VOD Addon powered by IDOL_CHAMP",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/Zixzorash/cloudstream-jav/builds/plugins.json"
+  ]
+}
