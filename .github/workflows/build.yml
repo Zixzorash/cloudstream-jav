@@ -327,7 +327,7 @@ jobs:
                   val streams = JSONObject(res).optJSONArray("streams") ?: return false
 
                   var addedSub = false
-                  val seenUrls = mutableSetOf<String>()
+                  val seenEntries = mutableSetOf<String>()
 
                   // ตรวจสอบว่าเรื่องนี้มีลิงก์จาก Google อยู่ในรายการหรือไม่
                   var hasGoogleStream = false
@@ -362,12 +362,14 @@ jobs:
                       val isProxyOption = sourceName.contains("proxy", ignoreCase = true) ||
                                           sourceTitle.contains("proxy", ignoreCase = true)
 
-                      // ข้ามตัวเลือก Proxy สำหรับลิงก์ Google Video
+                      // ข้ามตัวเลือก Proxy เฉพาะลิงก์ Google Video เท่านั้น
                       if ((isGoogleStream || hasGoogleStream) && isProxyOption) {
                           continue
                       }
 
-                      if (!seenUrls.add(finalUrl)) continue
+                      // เช็กซ้ำโดยรวมชื่อ Server/Title ด้วย เพื่อให้ลิงก์ที่ไม่ใช่ Google แสดงได้ทั้ง Proxy และ Direct
+                      val entryKey = "$sourceName|$sourceTitle|$finalUrl"
+                      if (!seenEntries.add(entryKey)) continue
 
                       val linkType = if (finalUrl.contains(".m3u8")) {
                           ExtractorLinkType.M3U8
@@ -394,7 +396,7 @@ jobs:
 
           # 5. สร้างไฟล์ตั้งค่า Gradle ของปลั๊กอิน
           cat << 'EOF' > JavProxy/build.gradle.kts
-          version = 4
+          version = 5
 
           cloudstream {
               description = "JAV-TH VOD Addon ผ่านระบบ Cloudflare Multi-Worker Proxy"
