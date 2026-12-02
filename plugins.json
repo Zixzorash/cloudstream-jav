@@ -1,0 +1,22 @@
+[
+    {
+        "iconUrl": "https://www.google.com/s2/favicons?domain=jav.guru&sz=%size%",
+        "fileHash": "sha256-24ea27e863a9692609a1c1b160e8fa4f2de7e002107522a7eec544d84d55a0ef",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/Zixzorash/cloudstream-jav",
+        "fileSize": 9367,
+        "status": 1,
+        "language": "th",
+        "authors": [
+            "Zixzorash"
+        ],
+        "tvTypes": [
+            "Movie"
+        ],
+        "version": 1,
+        "internalName": "JavProxy",
+        "description": "JAV-TH VOD Addon \u0e1c\u0e48\u0e32\u0e19\u0e23\u0e30\u0e1a\u0e1a Cloudflare Multi-Worker Proxy",
+        "url": "https://raw.githubusercontent.com/Zixzorash/cloudstream-jav/builds/JavProxy.cs3",
+        "name": "JavProxy"
+    }
+]
