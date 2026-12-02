@@ -190,7 +190,7 @@ jobs:
           }
           EOF
 
-          # 5. สร้างไฟล์ตั้งค่า Gradle ของปลั๊กอิน
+          # 5. สร้างไฟล์ตั้งค่า Gradle ของปลั๊กอิน (เพิ่ม -Xskip-metadata-version-check)
           cat << 'EOF' > JavProxy/build.gradle.kts
           version = 1
 
@@ -201,6 +201,12 @@ jobs:
               tvTypes = listOf("Movie")
               language = "th"
               iconUrl = "https://www.google.com/s2/favicons?domain=jav.guru&sz=%size%"
+          }
+
+          tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+              compilerOptions {
+                  freeCompilerArgs.add("-Xskip-metadata-version-check")
+              }
           }
           EOF
 
