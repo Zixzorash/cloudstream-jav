@@ -63,6 +63,7 @@ jobs:
 
           import com.lagradost.cloudstream3.*
           import com.lagradost.cloudstream3.utils.*
+          import org.json.JSONArray
           import org.json.JSONObject
           import java.net.URLEncoder
 
@@ -77,29 +78,165 @@ jobs:
                   "$mainUrl/catalog/movie/jav_th_catalog" to "JAV ซับไทยทั้งหมด"
               )
 
+              private fun parseMetaItem(item: JSONObject): SearchResponse {
+                  val id = item.getString("id")
+                  val title = item.getString("name")
+                  val poster = item.optString("poster", "")
+                  return newMovieSearchResponse(title, id, TvType.Movie) {
+                      this.posterUrl = poster
+                  }
+              }
+
+              private fun extractGroupTitle(item: JSONObject): String {
+                  val direct = item.optString("group-title", "")
+                      .ifEmpty { item.optString("groupTitle", "") }
+                      .ifEmpty { item.optString("group", "") }
+                  if (direct.isNotEmpty()) return direct
+
+                  val genres = item.optJSONArray("genres")
+                  if (genres != null && genres.length() > 0) {
+                      return genres.optString(0, "")
+                  }
+                  return ""
+              }
+
+              private data class GroupCatalogEntry(
+                  val title: String,
+                  val items: List<SearchResponse>,
+                  val latestRank: Int,
+                  val latestTimestamp: String
+              )
+
               override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
                   val skip = (page - 1) * 100
                   val url = "${request.data}/skip=$skip.json"
                   val res = app.get(url).text
                   val metas = JSONObject(res).optJSONArray("metas") ?: return newHomePageResponse(request.name, emptyList())
 
-                  val items = mutableListOf<SearchResponse>()
+                  val allItems = mutableListOf<SearchResponse>()
+                  val rawMetaObjects = mutableListOf<JSONObject>()
+                  val idRankMap = mutableMapOf<String, Int>()
+
                   for (i in 0 until metas.length()) {
                       val item = metas.getJSONObject(i)
-                      val id = item.getString("id")
-                      val title = item.getString("name")
-                      val poster = item.optString("poster", "")
+                      rawMetaObjects.add(item)
+                      allItems.add(parseMetaItem(item))
+                      idRankMap.putIfAbsent(item.getString("id"), i)
+                  }
 
-                      items.add(
-                          newMovieSearchResponse(title, id, TvType.Movie) {
-                              this.posterUrl = poster
-                          }
+                  val hasNext = allItems.size >= 100
+
+                  // หน้า 2 เป็นต้นไป โหลดเพิ่มเฉพาะหมวดหลัก "JAV ซับไทยทั้งหมด"
+                  if (page > 1) {
+                      return newHomePageResponse(
+                          list = HomePageList("JAV ซับไทยทั้งหมด", allItems, isHorizontalImages = true),
+                          hasNext = hasNext
                       )
                   }
-                  return newHomePageResponse(
-                      list = HomePageList(request.name, items, isHorizontalImages = true),
-                      hasNext = items.size >= 100
+
+                  val homeLists = mutableListOf<HomePageList>()
+                  // 1. Catalogue แรกสุดต่อจาก Continue Watching
+                  homeLists.add(
+                      HomePageList("JAV ซับไทยทั้งหมด", allItems, isHorizontalImages = true)
                   )
+
+                  // 2. ตรวจสอบหมวดหมู่ group-title จาก manifest.json ก่อน
+                  val manifestCatalogEntries = mutableListOf<GroupCatalogEntry>()
+                  try {
+                      val manifestRes = app.get("$mainUrl/manifest.json").text
+                      val catalogsArr = JSONObject(manifestRes).optJSONArray("catalogs")
+                      if (catalogsArr != null) {
+                          for (i in 0 until catalogsArr.length()) {
+                              val cat = catalogsArr.getJSONObject(i)
+                              val catId = cat.optString("id", "")
+                              val catName = cat.optString("name", "")
+
+                              if (catId.isNotEmpty() && catId != "jav_th_catalog") {
+                                  val catRes = app.get("$mainUrl/catalog/movie/$catId/skip=0.json").text
+                                  val catMetas = JSONObject(catRes).optJSONArray("metas") ?: continue
+                                  if (catMetas.length() == 0) continue
+
+                                  val catItems = mutableListOf<SearchResponse>()
+                                  var bestRank = Int.MAX_VALUE
+                                  var bestTime = ""
+
+                                  for (j in 0 until catMetas.length()) {
+                                      val m = catMetas.getJSONObject(j)
+                                      catItems.add(parseMetaItem(m))
+                                      val rank = idRankMap[m.getString("id")]
+                                      if (rank != null && rank < bestRank) bestRank = rank
+                                      val rel = m.optString("released", "")
+                                      if (rel > bestTime) bestTime = rel
+                                  }
+
+                                  manifestCatalogEntries.add(
+                                      GroupCatalogEntry(catName.ifEmpty { catId }, catItems, bestRank, bestTime)
+                                  )
+                              } else if (catId == "jav_th_catalog") {
+                                  // กรณี Worker เก็บ group-title ไว้ใน extra -> genre
+                                  val extraArr = cat.optJSONArray("extra") ?: JSONArray()
+                                  for (e in 0 until extraArr.length()) {
+                                      val extraObj = extraArr.getJSONObject(e)
+                                      if (extraObj.optString("name") == "genre") {
+                                          val options = extraObj.optJSONArray("options") ?: continue
+                                          for (o in 0 until options.length()) {
+                                              val groupName = options.optString(o, "")
+                                              if (groupName.isEmpty()) continue
+                                              val encoded = URLEncoder.encode(groupName, "UTF-8")
+                                              val gRes = app.get("$mainUrl/catalog/movie/jav_th_catalog/genre=$encoded.json").text
+                                              val gMetas = JSONObject(gRes).optJSONArray("metas") ?: continue
+                                              if (gMetas.length() == 0) continue
+
+                                              val gItems = mutableListOf<SearchResponse>()
+                                              var bestRank = Int.MAX_VALUE
+                                              var bestTime = ""
+
+                                              for (j in 0 until gMetas.length()) {
+                                                  val m = gMetas.getJSONObject(j)
+                                                  gItems.add(parseMetaItem(m))
+                                                  val rank = idRankMap[m.getString("id")]
+                                                  if (rank != null && rank < bestRank) bestRank = rank
+                                                  val rel = m.optString("released", "")
+                                                  if (rel > bestTime) bestTime = rel
+                                              }
+
+                                              manifestCatalogEntries.add(
+                                                  GroupCatalogEntry(groupName, gItems, bestRank, bestTime)
+                                              )
+                                          }
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                  } catch (_: Exception) {
+                  }
+
+                  if (manifestCatalogEntries.isNotEmpty()) {
+                      // เรียงตามหมวดที่มีไฟล์เพิ่มล่าสุด (อันดับในหน้าหลักน้อยสุด หรือเวลา released ล่าสุด)
+                      val sorted = manifestCatalogEntries.sortedWith(
+                          compareBy<GroupCatalogEntry> { it.latestRank }
+                              .thenByDescending { it.latestTimestamp }
+                      )
+                      for (entry in sorted) {
+                          homeLists.add(HomePageList(entry.title, entry.items, isHorizontalImages = true))
+                      }
+                  } else {
+                      // 3. Fallback: แยกกลุ่มจากฟิลด์ group-title / genres ของแต่ละเรื่องโดยตรง
+                      // เนื่องจากรายการเรียงจากใหม่ -> เก่า LinkedHashMap จะเรียงกลุ่มที่มีไฟล์ล่าสุดขึ้นก่อนอัตโนมัติ
+                      val groupedMap = LinkedHashMap<String, MutableList<SearchResponse>>()
+                      for (item in rawMetaObjects) {
+                          val groupName = extractGroupTitle(item)
+                          if (groupName.isNotEmpty()) {
+                              groupedMap.getOrPut(groupName) { mutableListOf() }.add(parseMetaItem(item))
+                          }
+                      }
+                      for ((groupName, items) in groupedMap) {
+                          homeLists.add(HomePageList(groupName, items, isHorizontalImages = true))
+                      }
+                  }
+
+                  return newHomePageResponse(homeLists, hasNext = hasNext)
               }
 
               override suspend fun search(query: String): List<SearchResponse> {
@@ -110,12 +247,7 @@ jobs:
 
                   val results = mutableListOf<SearchResponse>()
                   for (i in 0 until metas.length()) {
-                      val item = metas.getJSONObject(i)
-                      results.add(
-                          newMovieSearchResponse(item.getString("name"), item.getString("id"), TvType.Movie) {
-                              this.posterUrl = item.optString("poster", "")
-                          }
-                      )
+                      results.add(parseMetaItem(metas.getJSONObject(i)))
                   }
                   return results
               }
@@ -167,7 +299,7 @@ jobs:
                           if (subs != null && subs.length() > 0) {
                               val subUrl = subs.getJSONObject(0).optString("url", "")
                               if (subUrl.isNotEmpty()) {
-                                  subtitleCallback.invoke(SubtitleFile("ไทย (Thai)", subUrl))
+                                  subtitleCallback.invoke(newSubtitleFile("ไทย (Thai)", subUrl))
                                   addedSub = true
                               }
                           }
@@ -192,7 +324,7 @@ jobs:
 
           # 5. สร้างไฟล์ตั้งค่า Gradle ของปลั๊กอิน
           cat << 'EOF' > JavProxy/build.gradle.kts
-          version = 1
+          version = 2
 
           cloudstream {
               description = "JAV-TH VOD Addon ผ่านระบบ Cloudflare Multi-Worker Proxy"
