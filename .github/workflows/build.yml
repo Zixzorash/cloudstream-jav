@@ -65,6 +65,7 @@ jobs:
           import com.lagradost.cloudstream3.utils.*
           import org.json.JSONArray
           import org.json.JSONObject
+          import java.net.URLDecoder
           import java.net.URLEncoder
 
           class JavProxyProvider : MainAPI() {
@@ -126,7 +127,6 @@ jobs:
 
                   val hasNext = allItems.size >= 100
 
-                  // หน้า 2 เป็นต้นไป โหลดเพิ่มเฉพาะหมวดหลัก "JAV ซับไทยทั้งหมด"
                   if (page > 1) {
                       return newHomePageResponse(
                           list = HomePageList("JAV ซับไทยทั้งหมด", allItems, isHorizontalImages = true),
@@ -135,12 +135,10 @@ jobs:
                   }
 
                   val homeLists = mutableListOf<HomePageList>()
-                  // 1. Catalogue แรกสุดต่อจาก Continue Watching
                   homeLists.add(
                       HomePageList("JAV ซับไทยทั้งหมด", allItems, isHorizontalImages = true)
                   )
 
-                  // 2. ตรวจสอบหมวดหมู่ group-title จาก manifest.json ก่อน
                   val manifestCatalogEntries = mutableListOf<GroupCatalogEntry>()
                   try {
                       val manifestRes = app.get("$mainUrl/manifest.json").text
@@ -173,7 +171,6 @@ jobs:
                                       GroupCatalogEntry(catName.ifEmpty { catId }, catItems, bestRank, bestTime)
                                   )
                               } else if (catId == "jav_th_catalog") {
-                                  // กรณี Worker เก็บ group-title ไว้ใน extra -> genre
                                   val extraArr = cat.optJSONArray("extra") ?: JSONArray()
                                   for (e in 0 until extraArr.length()) {
                                       val extraObj = extraArr.getJSONObject(e)
@@ -213,7 +210,6 @@ jobs:
                   }
 
                   if (manifestCatalogEntries.isNotEmpty()) {
-                      // เรียงตามหมวดที่มีไฟล์เพิ่มล่าสุด (อันดับในหน้าหลักน้อยสุด หรือเวลา released ล่าสุด)
                       val sorted = manifestCatalogEntries.sortedWith(
                           compareBy<GroupCatalogEntry> { it.latestRank }
                               .thenByDescending { it.latestTimestamp }
@@ -222,8 +218,6 @@ jobs:
                           homeLists.add(HomePageList(entry.title, entry.items, isHorizontalImages = true))
                       }
                   } else {
-                      // 3. Fallback: แยกกลุ่มจากฟิลด์ group-title / genres ของแต่ละเรื่องโดยตรง
-                      // เนื่องจากรายการเรียงจากใหม่ -> เก่า LinkedHashMap จะเรียงกลุ่มที่มีไฟล์ล่าสุดขึ้นก่อนอัตโนมัติ
                       val groupedMap = LinkedHashMap<String, MutableList<SearchResponse>>()
                       for (item in rawMetaObjects) {
                           val groupName = extractGroupTitle(item)
@@ -276,6 +270,33 @@ jobs:
                   }
               }
 
+              private fun normalizeStreamUrl(rawUrl: String): String {
+                  var cleaned = rawUrl.trim()
+                  // กรณีเป็นลิงก์ proxy ที่แนบ url จริงของ Google ไว้ใน query parameter
+                  if (cleaned.contains("url=") && (cleaned.contains("googleusercontent.com") || cleaned.contains("googlevideo.com"))) {
+                      val encodedPart = cleaned.substringAfter("url=").substringBefore("&")
+                      cleaned = try {
+                          URLDecoder.decode(encodedPart, "UTF-8")
+                      } catch (_: Exception) {
+                          cleaned
+                      }
+                  }
+                  // ล้าง ?dl=0 หรือ &dl=0 ออกจากลิงก์ Google Photos (=m37?dl=0 -> =m37)
+                  if (cleaned.contains("googleusercontent.com") || cleaned.contains("googlevideo.com")) {
+                      cleaned = cleaned.replace("?dl=0", "").replace("&dl=0", "")
+                  }
+                  return cleaned
+              }
+
+              private fun detectGoogleQuality(url: String): Int {
+                  return when {
+                      url.endsWith("=m37") || url.contains("itag=37") -> Qualities.P1080.value
+                      url.endsWith("=m22") || url.contains("itag=22") -> Qualities.P720.value
+                      url.endsWith("=m18") || url.contains("itag=18") -> Qualities.P360.value
+                      else -> Qualities.Unknown.value
+                  }
+              }
+
               override suspend fun loadLinks(
                   data: String,
                   isCasting: Boolean,
@@ -287,12 +308,13 @@ jobs:
                   val streams = JSONObject(res).optJSONArray("streams") ?: return false
 
                   var addedSub = false
+                  val seenUrls = mutableSetOf<String>()
 
                   for (i in 0 until streams.length()) {
                       val stream = streams.getJSONObject(i)
                       val sourceName = stream.optString("name", "Server")
                       val sourceTitle = stream.optString("title", "")
-                      val streamUrl = stream.getString("url")
+                      val rawStreamUrl = stream.getString("url")
 
                       if (!addedSub) {
                           val subs = stream.optJSONArray("subtitles")
@@ -305,15 +327,26 @@ jobs:
                           }
                       }
 
+                      val finalUrl = normalizeStreamUrl(rawStreamUrl)
+                      if (!seenUrls.add(finalUrl)) continue
+
+                      val isGoogleStream = finalUrl.contains("googleusercontent.com") || finalUrl.contains("googlevideo.com")
+                      val linkType = when {
+                          finalUrl.contains(".m3u8") -> ExtractorLinkType.M3U8
+                          isGoogleStream -> ExtractorLinkType.VIDEO
+                          else -> ExtractorLinkType.VIDEO
+                      }
+
                       callback.invoke(
                           newExtractorLink(
                               source = "$sourceName - $sourceTitle",
                               name = "$sourceName ($sourceTitle)",
-                              url = streamUrl,
-                              type = if (streamUrl.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                              url = finalUrl,
+                              type = linkType
                           ) {
-                              this.referer = mainUrl
-                              this.quality = Qualities.Unknown.value
+                              // Google Photos จะบล็อก (403) หากมี Referer ข้ามโดเมน
+                              this.referer = if (isGoogleStream) "" else mainUrl
+                              this.quality = detectGoogleQuality(finalUrl)
                           }
                       )
                   }
@@ -324,7 +357,7 @@ jobs:
 
           # 5. สร้างไฟล์ตั้งค่า Gradle ของปลั๊กอิน
           cat << 'EOF' > JavProxy/build.gradle.kts
-          version = 2
+          version = 3
 
           cloudstream {
               description = "JAV-TH VOD Addon ผ่านระบบ Cloudflare Multi-Worker Proxy"
