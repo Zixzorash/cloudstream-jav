@@ -190,7 +190,7 @@ jobs:
           }
           EOF
 
-          # 5. สร้างไฟล์ตั้งค่า Gradle ของปลั๊กอิน (เพิ่ม -Xskip-metadata-version-check)
+          # 5. สร้างไฟล์ตั้งค่า Gradle ของปลั๊กอิน
           cat << 'EOF' > JavProxy/build.gradle.kts
           version = 1
 
@@ -227,11 +227,18 @@ jobs:
       - name: Build plugins (.cs3)
         run: ./gradlew make makePluginsJson
 
+      - name: Prepare build artifacts folder
+        run: |
+          mkdir -p dist_builds
+          cp JavProxy/build/JavProxy.cs3 dist_builds/
+          cp build/plugins.json dist_builds/
+          cp repo.json dist_builds/
+
       - name: Push built files to builds branch
         uses: JamesIves/github-pages-deploy-action@v4
         with:
           branch: builds
-          folder: build/outputs/repo
+          folder: dist_builds
 
       - name: Commit generated files back to main
         run: |
