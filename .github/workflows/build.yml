@@ -24,6 +24,22 @@ jobs:
             rm -rf /tmp/cs-template
           fi
 
+      - name: Configure Gradle Mirror to avoid Maven Central 429
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat << 'EOF' > ~/.gradle/init.d/mirror.gradle.kts
+          allprojects {
+              buildscript {
+                  repositories {
+                      maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
+                  }
+              }
+              repositories {
+                  maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
+              }
+          }
+          EOF
+
       - name: Auto-generate plugin files and configs
         run: |
           # 1. สร้างโฟลเดอร์สำหรับปลั๊กอิน
@@ -272,7 +288,6 @@ jobs:
 
               private fun normalizeStreamUrl(rawUrl: String): String {
                   var cleaned = rawUrl.trim()
-                  // กรณีเป็นลิงก์ proxy ที่แนบ url จริงของ Google ไว้ใน query parameter
                   if (cleaned.contains("url=") && (cleaned.contains("googleusercontent.com") || cleaned.contains("googlevideo.com"))) {
                       val encodedPart = cleaned.substringAfter("url=").substringBefore("&")
                       cleaned = try {
@@ -281,7 +296,6 @@ jobs:
                           cleaned
                       }
                   }
-                  // ล้าง ?dl=0 หรือ &dl=0 ออกจากลิงก์ Google Photos (=m37?dl=0 -> =m37)
                   if (cleaned.contains("googleusercontent.com") || cleaned.contains("googlevideo.com")) {
                       cleaned = cleaned.replace("?dl=0", "").replace("&dl=0", "")
                   }
@@ -344,7 +358,6 @@ jobs:
                               url = finalUrl,
                               type = linkType
                           ) {
-                              // Google Photos จะบล็อก (403) หากมี Referer ข้ามโดเมน
                               this.referer = if (isGoogleStream) "" else mainUrl
                               this.quality = detectGoogleQuality(finalUrl)
                           }
@@ -385,12 +398,13 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
+          cache: 'gradle'
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
       - name: Build plugins (.cs3)
-        run: ./gradlew make makePluginsJson
+        run: ./gradlew make makePluginsJson --no-daemon
 
       - name: Prepare build artifacts folder
         run: |
