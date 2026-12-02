@@ -49,7 +49,7 @@ jobs:
           cat << 'EOF' > repo.json
           {
             "name": "JAV-TH Private Repository",
-            "description": "Private VOD Addon powered by Cloudflare Workers",
+            "description": "Private VOD Addon powered by IDOL_CHAMP",
             "manifestVersion": 1,
             "pluginLists": [
               "https://raw.githubusercontent.com/${{ github.repository }}/builds/plugins.json"
