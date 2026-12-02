@@ -311,6 +311,11 @@ jobs:
                   }
               }
 
+              private fun isGoogleUrl(url: String): Boolean {
+                  return url.contains("googleusercontent.com", ignoreCase = true) ||
+                         url.contains("googlevideo.com", ignoreCase = true)
+              }
+
               override suspend fun loadLinks(
                   data: String,
                   isCasting: Boolean,
@@ -324,12 +329,23 @@ jobs:
                   var addedSub = false
                   val seenUrls = mutableSetOf<String>()
 
+                  // ตรวจสอบว่าเรื่องนี้มีลิงก์จาก Google อยู่ในรายการหรือไม่
+                  var hasGoogleStream = false
+                  for (i in 0 until streams.length()) {
+                      val u = streams.getJSONObject(i).optString("url", "")
+                      if (isGoogleUrl(u)) {
+                          hasGoogleStream = true
+                          break
+                      }
+                  }
+
                   for (i in 0 until streams.length()) {
                       val stream = streams.getJSONObject(i)
                       val sourceName = stream.optString("name", "Server")
                       val sourceTitle = stream.optString("title", "")
                       val rawStreamUrl = stream.getString("url")
 
+                      // ดึงซับไตเติลออกมาก่อนเผื่อรายการแรกเป็น Proxy ที่กำลังจะถูกข้าม
                       if (!addedSub) {
                           val subs = stream.optJSONArray("subtitles")
                           if (subs != null && subs.length() > 0) {
@@ -342,13 +358,21 @@ jobs:
                       }
 
                       val finalUrl = normalizeStreamUrl(rawStreamUrl)
+                      val isGoogleStream = isGoogleUrl(rawStreamUrl) || isGoogleUrl(finalUrl)
+                      val isProxyOption = sourceName.contains("proxy", ignoreCase = true) ||
+                                          sourceTitle.contains("proxy", ignoreCase = true)
+
+                      // ข้ามตัวเลือก Proxy สำหรับลิงก์ Google Video
+                      if ((isGoogleStream || hasGoogleStream) && isProxyOption) {
+                          continue
+                      }
+
                       if (!seenUrls.add(finalUrl)) continue
 
-                      val isGoogleStream = finalUrl.contains("googleusercontent.com") || finalUrl.contains("googlevideo.com")
-                      val linkType = when {
-                          finalUrl.contains(".m3u8") -> ExtractorLinkType.M3U8
-                          isGoogleStream -> ExtractorLinkType.VIDEO
-                          else -> ExtractorLinkType.VIDEO
+                      val linkType = if (finalUrl.contains(".m3u8")) {
+                          ExtractorLinkType.M3U8
+                      } else {
+                          ExtractorLinkType.VIDEO
                       }
 
                       callback.invoke(
@@ -370,7 +394,7 @@ jobs:
 
           # 5. สร้างไฟล์ตั้งค่า Gradle ของปลั๊กอิน
           cat << 'EOF' > JavProxy/build.gradle.kts
-          version = 3
+          version = 4
 
           cloudstream {
               description = "JAV-TH VOD Addon ผ่านระบบ Cloudflare Multi-Worker Proxy"
