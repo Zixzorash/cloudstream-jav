@@ -1,4 +1,4 @@
-package com.byayzen
+package com.zixzorash
 
 import com.lagradost.api.Log
 import com.lagradost.cloudstream3.*
@@ -14,7 +14,7 @@ class EPorner : MainAPI() {
     override val hasMainPage = true
     override var lang = "en"
     override val hasQuickSearch = false
-    override val supportedTypes = setOf(TvType.NSFW)
+    override val supportedTypes = setOf(TvType.Movie)
 
     override val mainPage = mainPageOf(
         "$mainUrl/" to "Most recent",
@@ -53,7 +53,7 @@ class EPorner : MainAPI() {
         return newMovieSearchResponse(
             titleElement.text(),
             fixUrl(titleElement.attr("href")),
-            TvType.NSFW
+            TvType.Movie
         ) {
             this.posterUrl = poster
         }
@@ -79,7 +79,7 @@ class EPorner : MainAPI() {
             document.select("div#relateddiv div.mb").mapNotNull { it.toRecommendationResult() }
         val actors = document.select("div#video-info-tags ul li.vit-pornstar a, span.valor a, div.vit-actors a").map { Actor(it.text()) }
 
-        return newMovieLoadResponse(title, url, TvType.NSFW, url) {
+        return newMovieLoadResponse(title, url, TvType.Movie, url) {
             this.posterUrl = poster
             this.plot = description
             this.year = year
@@ -99,7 +99,7 @@ class EPorner : MainAPI() {
         return newMovieSearchResponse(
             titleElement.text(),
             fixUrl(titleElement.attr("href")),
-            TvType.NSFW
+            TvType.Movie
         ) {
             this.posterUrl = posterUrl
         }
